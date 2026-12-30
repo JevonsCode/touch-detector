@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="portal:cover" content="1">
+  <meta name="portal:tag" content="TOOL">
+  <meta name="portal:title" content="触控误触检测仪">
+  <meta name="portal:zh" content="检测屏幕误触与长按">
+  <meta name="portal:en" content="Touch & ghost-press">
+  <meta name="portal:accent" content="#22D3EE">
+  <title>触控误触检测仪</title>
+  <style>
+    body { margin: 0; background: #070b12; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: pan-y; }
+  </style>
+</head>
+<body>
+<canvas></canvas>
+<script>
+  const accent = document.querySelector('[name="portal:accent"]').content || '#22D3EE';
+  const canvas = document.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const pointers = new Map();
+  const ripples = [];
+  let w = 320, h = 240, last = 0;
+
+  function resize() {
+    w = Math.max(1, canvas.clientWidth);
+    h = Math.max(1, canvas.clientHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw(performance.now());
+  }
+
+  function drawTarget(x, y, durMs, isGhostDemo) {
+    const isLong = durMs >= 500;
+    const col = isLong ? '#ef4444' : accent;
+    const pulse = (Math.sin(durMs / 120) + 1) * 0.5;
+
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = isLong ? 'rgba(239, 68, 68, 0.72)' : 'rgba(34, 211, 238, 0.5)';
+    ctx.lineWidth = isLong ? 1.4 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+    ctx.restore();
+
+    const grad = ctx.createRadialGradient(x, y, 2, x, y, isLong ? 46 : 32);
+    grad.addColorStop(0, isLong ? 'rgba(239, 68, 68, 0.34)' : 'rgba(34, 211, 238, 0.25)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, isLong ? 46 : 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = isLong ? 'rgba(239, 68, 68, 0.85)' : 'rgba(34, 211, 238, 0.55)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(x, y, 22 + pulse * 10, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const progress = Math.min(1, durMs / 500);
+    ctx.strokeStyle = isLong ? '#ef4444' : '#f59e0b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, 16, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.stroke();
+
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    const px = Math.round((x / w) * 100);
+    const py = Math.round((y / h) * 100);
+    const label = (isGhostDemo ? 'GHOST ' : '') + (isLong ? 'HOLD ' : '') + (durMs / 1000).toFixed(1) + 's · ' + px + '%,' + py + '%';
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const tw = ctx.measureText(label).width + 12;
+    let bx = x + 18;
+    let by = y - 28;
+    if (bx + tw > w - 8) bx = x - tw - 18;
+    if (bx < 8) bx = 8;
+    if (by < 8) by = y + 18;
+
+    ctx.fillStyle = isLong ? 'rgba(42, 11, 14, 0.9)' : 'rgba(11, 18, 30, 0.88)';
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(bx, by, tw, 18, 5) : ctx.rect(bx, by, tw, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isLong ? '#fecaca' : '#e0f2fe';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + 6, by + 9.5);
+  }
+
+  function draw(now) {
+    ctx.fillStyle = '#070b12';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle precision coordinate grid
+    const step = 28;
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.52)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = step; x < w; x += step) {
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, h);
+    }
+    for (let y = step; y < h; y += step) {
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(w, y + 0.5);
+    }
+    ctx.stroke();
+
+    // Center axes
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.beginPath();
+    ctx.moveTo(Math.round(w / 2) + 0.5, 0);
+    ctx.lineTo(Math.round(w / 2) + 0.5, h);
+    ctx.moveTo(0, Math.round(h / 2) + 0.5);
+    ctx.lineTo(w, Math.round(h / 2) + 0.5);
+    ctx.stroke();
+
+    // Ripples from recent taps
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      const age = now - rp.t;
+      if (age > 900) {
+        ripples.splice(i, 1);
+        continue;
+      }
+      const p = age / 900;
+      ctx.strokeStyle = 'rgba(34, 211, 238, ' + (0.7 * (1 - p)).toFixed(2) + ')';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, 10 + p * 44, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (pointers.size > 0) {
+      for (const pt of pointers.values()) {
+        drawTarget(pt.x, pt.y, now - pt.start, false);
+      }
+    } else {
+      // Ambient simulated ghost-touch detection cycle
+      const cycle = motion.matches ? 1400 : (now % 3400);
+      const gx = w * 0.68 + (motion.matches ? 0 : Math.sin(now / 2600) * w * 0.04);
+      const gy = h * 0.42 + (motion.matches ? 0 : Math.cos(now / 2200) * h * 0.05);
+      drawTarget(gx, gy, cycle, true);
+    }
+  }
+
+  function animate(now) {
+    if (!motion.matches && now - last >= 33) {
+      draw(now);
+      last = now;
+    }
+    requestAnimationFrame(animate);
+  }
+
+  function toLocal(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const pos = toLocal(e);
+    pointers.set(e.pointerId, { x: pos.x, y: pos.y, start: performance.now() });
+    ripples.push({ x: pos.x, y: pos.y, t: performance.now() });
+    if (ripples.length > 16) ripples.shift();
+    if (motion.matches) draw(performance.now());
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const pt = pointers.get(e.pointerId);
+    if (!pt) return;
+    const pos = toLocal(e);
+    pt.x = pos.x;
+    pt.y = pos.y;
+    if (motion.matches) draw(performance.now());
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
+    canvas.addEventListener(type, (e) => {
+      pointers.delete(e.pointerId);
+      if (motion.matches) draw(performance.now());
+    });
+  }
+
+  resize();
+  new ResizeObserver(resize).observe(canvas);
+  requestAnimationFrame(animate);
+</script>
+</body>
+</html>

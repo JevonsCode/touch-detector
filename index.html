@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#070b12" />
+  <title>屏幕触控 &amp; 误触长按检测仪</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Full-screen touch detection stage -->
+  <canvas id="stage" aria-label="屏幕触控检测画布"></canvas>
+
+  <!-- Watch-mode red alert edge flash -->
+  <div id="alertFlash" class="alert-flash" aria-hidden="true"></div>
+
+  <!-- Subtle center hint when idle & empty -->
+  <div id="emptyHint" class="empty-hint" aria-hidden="true">
+    <div class="hint-icon">◎</div>
+    <div class="hint-title">全屏触控 / 误触长按监测</div>
+    <div class="hint-desc">
+      直接触摸屏幕测试触点与长按<br />
+      或点击 <strong>「静置监测」</strong> 后放下手机，自动捕捉幽灵点击与自动长按
+    </div>
+  </div>
+
+  <!-- Hotspot summary pill (always placed opposite the HUD bar) -->
+  <button id="hotspotPill" class="hotspot-pill ui-interactive hidden pos-bottom" type="button">
+    <span class="hotspot-dot"></span>
+    <span id="hotspotText">检测到疑似异常点</span>
+    <span class="hotspot-arrow">查看详情 ›</span>
+  </button>
+
+  <!-- Main floating HUD bar (can flip between top and bottom) -->
+  <header id="hudBar" class="hud-bar ui-interactive pos-top">
+    <div class="hud-status">
+      <span id="statusDot" class="status-dot"></span>
+      <div class="status-meta">
+        <div id="statusPrimary" class="status-primary">待机监测中 · 触点 0</div>
+        <div id="statusSecondary" class="status-secondary">长按阈值 0.5s · 0 次触发</div>
+      </div>
+    </div>
+
+    <div class="hud-actions">
+      <button id="btnWatch" class="btn btn-primary" type="button" title="3秒后进入静置捉鬼模式">静置监测</button>
+      <button id="btnMode" class="btn" type="button" title="切换触控检测与网格涂抹模式">网格涂抹</button>
+      <button id="btnLog" class="btn" type="button" title="打开诊断报告与事件日志">
+        日志 <span id="logBadge" class="badge">0</span>
+      </button>
+      <button id="btnClear" class="btn btn-danger-ghost" type="button" title="清空画布与记录">清空</button>
+      <button id="btnFlip" class="btn btn-icon" type="button" title="切换工具栏到顶部/底部" aria-label="切换工具栏位置">↕</button>
+      <button id="btnFullscreen" class="btn btn-icon" type="button" title="切换全屏" aria-label="切换全屏">⛶</button>
+    </div>
+  </header>
+
+  <!-- Watch Mode compact locked bar -->
+  <div id="watchBar" class="watch-bar ui-interactive hidden pos-top">
+    <div class="watch-header">
+      <div class="watch-info">
+        <span class="watch-rec-dot"></span>
+        <span id="watchTimer" class="mono">静置监测 00:00</span>
+        <span class="watch-sep">·</span>
+        <span id="watchHits" class="watch-hits">异常 0</span>
+        <span id="watchLongHits" class="watch-long-hits">长按 0</span>
+      </div>
+      <div class="watch-mini-btns">
+        <button id="btnWatchSound" class="btn btn-icon btn-sm" type="button" title="异常提示音开关">🔊</button>
+        <button id="btnWatchFlip" class="btn btn-icon btn-sm" type="button" title="切换位置">↕</button>
+      </div>
+    </div>
+    <div id="unlockTrack" class="unlock-track" role="slider" aria-label="向右滑动退出静置监测" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="unlockFill" class="unlock-fill"></div>
+      <span id="unlockLabel" class="unlock-label">向右滑动退出监测 ›››</span>
+      <div id="unlockThumb" class="unlock-thumb">»</div>
+    </div>
+  </div>
+
+  <!-- 3-second countdown overlay before Watch Mode starts -->
+  <div id="countdownOverlay" class="countdown-overlay ui-interactive hidden">
+    <div class="countdown-card">
+      <div class="countdown-ring">
+        <span id="countdownNum" class="countdown-num">3</span>
+      </div>
+      <div class="countdown-title">请立刻松手并平放手机</div>
+      <div class="countdown-desc">
+        倒计时结束后，屏幕将进入<strong>静置捉鬼模式</strong>：<br />
+        记录所有无人触碰时的自动点击与长按，并锁定清空按钮防止误触清除。
+      </div>
+      <button id="btnCancelCountdown" class="btn btn-cancel" type="button">取消</button>
+    </div>
+  </div>
+
+  <!-- Diagnostic Report & Event Log Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop ui-interactive hidden"></div>
+  <aside id="logDrawer" class="drawer ui-interactive hidden" aria-label="诊断报告与触控日志">
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title">触控诊断报告</h2>
+        <div id="deviceMeta" class="drawer-subtitle mono">视口 --×-- · DPR --</div>
+      </div>
+      <button id="btnCloseDrawer" class="btn btn-icon" type="button" aria-label="关闭">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Summary KPI Grid -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">总触发次数</div>
+          <div id="kpiTotal" class="kpi-value mono">0</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <div class="kpi-label">长按事件</div>
+          <div id="kpiLong" class="kpi-value mono">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">最长按住</div>
+          <div id="kpiMaxHold" class="kpi-value mono">0.00s</div>
+        </div>
+        <div class="kpi-card kpi-danger">
+          <div class="kpi-label">静置误触</div>
+          <div id="kpiGhost" class="kpi-value mono">0</div>
+        </div>
+      </section>
+
+      <!-- Suspected Fault Zone Card -->
+      <section id="faultCard" class="fault-card">
+        <div class="fault-title">疑似异常热区分析</div>
+        <div id="faultBody" class="fault-body">暂无足够数据。触摸屏幕或开启「静置监测」后将自动聚类分析高频点与长按点。</div>
+      </section>
+
+      <!-- Settings Row -->
+      <section class="settings-box">
+        <div class="setting-row">
+          <span class="setting-label">长按判定阈值</span>
+          <div class="segmented" id="thresholdGroup">
+            <button type="button" class="seg-btn" data-ms="300">0.3s</button>
+            <button type="button" class="seg-btn active" data-ms="500">0.5s</button>
+            <button type="button" class="seg-btn" data-ms="1000">1.0s</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">异常声音提示（静置/长按）</span>
+          <label class="switch">
+            <input id="chkSound" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <span class="setting-label">显示历史轨迹与热力图</span>
+          <label class="switch">
+            <input id="chkHeatmap" type="checkbox" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Export & Actions -->
+      <section class="drawer-actions">
+        <button id="btnExportPng" class="btn btn-primary" type="button">保存诊断图 (PNG)</button>
+        <button id="btnCopyReport" class="btn" type="button">复制文字报告</button>
+        <button id="btnDrawerClear" class="btn btn-danger-ghost" type="button">清空记录</button>
+      </section>
+
+      <!-- Event Log List -->
+      <section class="log-section">
+        <div class="log-section-header">
+          <span>触控事件日志（点击条目可在画布定位）</span>
+          <span id="logCountHint" class="mono">0 条</span>
+        </div>
+        <div id="logList" class="log-list">
+          <div class="log-empty">尚无触控事件记录</div>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
